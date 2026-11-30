@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tile Shuffle</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1f7a43">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--felt:#1f7a43;--felt2:#155c31;--tile:#e8c27a;--ink:#3b2610;--edge:#b98f45;--text:#f3ecd9;--good:#c8f7a0;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit}
+html,body{margin:0;min-height:100%;background:linear-gradient(160deg,#2a9150,#17612f) fixed;color:var(--text);font-family:Georgia,"Times New Roman",serif}
+main{max-width:480px;margin:0 auto;padding:20px 16px 32px;text-align:center}
+h1{font-size:2.2rem;margin:8px 0 4px}
+.sub{margin:0 0 20px;opacity:.85}
+.hidden{display:none}
+.bar{display:flex;justify-content:space-between;margin-bottom:16px}
+.slots,.pool{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;min-height:60px;margin:12px 0}
+.slot{width:44px;height:54px;border-radius:6px;background:var(--felt2);border:2px dashed #5fb57f}
+.tile{width:44px;height:54px;border-radius:6px;border:0;background:var(--tile);color:var(--ink);font:700 1.6rem Georgia,serif;text-transform:uppercase;box-shadow:0 4px 0 var(--edge);cursor:pointer;touch-action:manipulation}
+.tile:active{transform:translateY(3px);box-shadow:0 1px 0 var(--edge)}
+.tile.used{visibility:hidden}
+.slots.good .tile{background:var(--good)}
+.slots.bad{animation:shake .3s}
+@keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+@media (prefers-reduced-motion:reduce){.slots.bad{animation:none}}
+.btn{font:600 1rem Georgia,serif;padding:11px 18px;border-radius:8px;border:2px solid var(--tile);background:transparent;color:var(--text);cursor:pointer}
+.btn.main{background:var(--tile);color:var(--ink)}
+.btn:focus-visible,.tile:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.row{display:flex;gap:10px;justify-content:center;margin-top:18px;flex-wrap:wrap}
+.lvl{display:block;width:100%;margin:12px 0;padding:16px;text-align:left}
+.lvl b{display:block;font-size:1.2rem}
+.lvl small{opacity:.8}
+.tmr{height:8px;background:var(--felt2);border-radius:4px;overflow:hidden;margin-bottom:10px}#tbar{height:100%;background:var(--tile);transition:width 1s linear}#tbar.low{background:#f08a7a}
+.msg{min-height:1.5em;margin-top:14px}
+.clue{font-style:italic;font-size:1.1rem;margin:0}
+</style></head>
+<body><main>
+<section id="home">
+<h1>Tile Shuffle</h1>
+<p class="sub">Unscramble the tiles to spell each word.</p>
+<button class="btn lvl" data-l="0"><b>Easy</b><small>4-letter words · 25s each</small> <small id="b0"></small></button>
+<button class="btn lvl" data-l="1"><b>Medium</b><small>6-letter words · 40s each</small> <small id="b1"></small></button>
+<button class="btn lvl" data-l="2"><b>Hard</b><small>7-letter words · 50s each</small> <small id="b2"></small></button>
+<button class="btn lvl" data-l="3"><b>Endless</b><small>Mixed easy, medium and hard. Gets harder. 3 lives. Time depends on word length.</small> <small id="b3"></small></button>
+<div class="row"><button class="btn" id="snd">Sound: on</button></div>
+</section>
+<section id="game" class="hidden">
+<div class="bar"><span id="round"></span><span id="score"></span><span id="time"></span></div>
+<div class="tmr"><div id="tbar"></div></div>
+<p class="clue" id="clue"></p>
+<div class="slots" id="slots"></div>
+<div class="pool" id="pool"></div>
+<div class="row">
+<button class="btn" id="undo">Undo</button>
+<button class="btn" id="hint">Hint (−2)</button>
+<button class="btn" id="skip">Skip</button>
+<button class="btn" id="quit">Menu</button>
+</div>
+<div class="msg" id="msg" aria-live="polite"></div>
+</section>
+</main>
+<script>
+const LV=[
+[["moon","Lights the night"],["tree","Has leaves and roots"],["fish","Swims in water"],["bird","Has wings and feathers"],["cake","Served at birthdays"],["rain","Falls from clouds"],["star","Twinkles at night"],["door","You open it to enter"],["book","Read its pages"],["lamp","Gives light indoors"],["snow","Cold white flakes"],["boat","Floats on water"],["frog","Hops and croaks"],["milk","Comes from a cow"],["hand","Has five fingers"]],
+[["planet","Orbits a star"],["garden","Where flowers grow"],["bridge","Crosses a river"],["candle","Wax with a wick"],["rocket","Leaves the atmosphere"],["window","Glass in a wall"],["forest","Lots of trees"],["pencil","Writes in graphite"],["castle","A king's home"],["monkey","Swings through trees"],["silver","Shiny metal"],["puzzle","You are solving one"]],
+[["thunder","Follows lightning"],["harvest","Gathering crops"],["lantern","Portable light"],["compass","Points north"],["blanket","Keeps you warm in bed"],["journey","A long trip"],["whisper","Very quiet speech"],["volcano","Erupts with lava"],["library","Lots of books to borrow"],["balance","Equal weight on both sides"],["kingdom","Ruled by a king or queen"],["mystery","Something unexplained"],["diamond","Hardest gemstone"],["penguin","Bird that cannot fly"]]];
+let ROUNDS=8,lives=3,seen=[],tid,tleft=0,tmax=1,busy=false;
+let lv,order,idx,score,cur,picked,hinted,sound=true,best=[0,0,0,0];
+const $=id=>document.getElementById(id);
+try{best=JSON.parse(localStorage.getItem("ts-best"))||best;sound=localStorage.getItem("ts-snd")!=="0"}catch(e){}
+best[3]=best[3]||0;
+let ac;
+function beep(f,d){if(!sound)return;try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.value=.08;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
+function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function home(){clearInterval(tid);$("game").classList.add("hidden");$("home").classList.remove("hidden");
+ for(let i=0;i<4;i++)$("b"+i).textContent=best[i]?"· Best "+best[i]+(i<3?"/40":""):"";
+ $("snd").textContent="Sound: "+(sound?"on":"off")}
+function showTime(){$("time").textContent="⏱ "+tleft+"s";const b=$("tbar");b.style.width=(tleft/tmax*100)+"%";b.className=tleft<=8?"low":""}
+function startTimer(n){clearInterval(tid);tmax=tleft=lv===3?15+n*5:[25,40,50][lv];showTime();tid=setInterval(()=>{tleft--;showTime();if(tleft<=0)timeUp()},1000)}
+function timeUp(){clearInterval(tid);if(busy)return;busy=true;$("msg").textContent="Time's up! The word was "+cur.w+".";beep(180,.3);idx++;
+ if(lv===3){lives--;if(lives<=0){setTimeout(end,1500);return}}setTimeout(next,1500)}
+function pick(){const e=Math.max(.1,.7-idx*.04),h=Math.min(.45,idx*.025),q=Math.random(),l=q<e?0:q<1-h?1:2;let a=LV[l].filter(x=>!seen.includes(x[0]));if(!a.length){seen=seen.filter(w=>!LV[l].some(x=>x[0]===w));a=LV[l]}const x=a[Math.floor(Math.random()*a.length)];seen.push(x[0]);return x}
+function start(l){lv=l;ROUNDS=l===3?Infinity:8;lives=3;seen=[];order=l===3?[]:shuffle(LV[l]).slice(0,8);idx=0;score=0;
+ $("home").classList.add("hidden");$("game").classList.remove("hidden");next()}
+function next(){
+ if(idx>=ROUNDS)return end();
+ const[w,c]=lv===3?pick():order[idx];hinted=false;picked=[];
+ let t;do{t=shuffle(w.split(""))}while(t.join("")===w);
+ cur={w,tiles:t};$("clue").textContent=c;$("msg").textContent="";busy=false;draw();startTimer(w.length);
+}
+function draw(){
+ $("round").textContent=lv===3?"Word "+(idx+1)+" · Lives "+lives:"Word "+Math.min(idx+1,ROUNDS)+"/"+ROUNDS;
+ $("score").textContent="Score "+score;
+ const s=$("slots");s.className="slots";s.innerHTML="";
+ for(let i=0;i<cur.w.length;i++){
+  const p=picked[i];
+  if(p===undefined){const d=document.createElement("div");d.className="slot";s.appendChild(d)}
+  else{const b=document.createElement("button");b.className="tile";b.textContent=cur.tiles[p];b.onclick=()=>{if(!busy){picked.splice(i,1);draw()}};s.appendChild(b)}
+ }
+ const pool=$("pool");pool.innerHTML="";
+ cur.tiles.forEach((l,i)=>{const b=document.createElement("button");b.className="tile"+(picked.includes(i)?" used":"");b.textContent=l;
+  b.onclick=()=>{if(!busy&&picked.length<cur.w.length){picked.push(i);beep(520,.06);draw();check()}};pool.appendChild(b)});
+}
+function check(){
+ if(picked.length<cur.w.length)return;
+ const g=picked.map(i=>cur.tiles[i]).join(""),s=$("slots");
+ if(g===cur.w){busy=true;clearInterval(tid);const p=hinted?3:5;score+=p;s.classList.add("good");$("msg").textContent="Correct! +"+p;$("score").textContent="Score "+score;
+  beep(660,.1);setTimeout(()=>beep(880,.15),110);setTimeout(()=>{idx++;next()},900)}
+ else{s.classList.add("bad");beep(180,.2);$("msg").textContent="Not quite. Tap a placed tile to remove it."}
+}
+function end(){clearInterval(tid);busy=true;
+ if(score>best[lv]){best[lv]=score;try{localStorage.setItem("ts-best",JSON.stringify(best))}catch(e){}}
+ $("clue").textContent="";$("slots").innerHTML="";
+ $("pool").innerHTML='<button class="btn main" id="again">Play again</button>';
+ $("again").onclick=()=>start(lv);
+ $("msg").textContent=(lv===3?"Game over! Score "+score+" after "+idx+" words. Best: ":"Final score: "+score+" out of 40. Best: ")+best[lv]+".";
+}
+document.querySelectorAll(".lvl").forEach(b=>b.onclick=()=>start(+b.dataset.l));
+$("snd").onclick=()=>{sound=!sound;try{localStorage.setItem("ts-snd",sound?"1":"0")}catch(e){}$("snd").textContent="Sound: "+(sound?"on":"off")};
+$("quit").onclick=home;
+$("undo").onclick=()=>{if(idx<ROUNDS&&!busy){picked.pop();draw()}};
+$("hint").onclick=()=>{
+ if(idx>=ROUNDS||lives<=0||busy)return;
+ const w=cur.w;let n=0;
+ while(n<picked.length&&cur.tiles[picked[n]]===w[n])n++;
+ picked=picked.slice(0,n);const used=new Set(picked);
+ const i=cur.tiles.findIndex((l,k)=>l===w[n]&&!used.has(k));
+ if(i>=0){picked.push(i);hinted=true;score=Math.max(0,score-2);draw();check()}
+};
+$("skip").onclick=()=>{if(idx>=ROUNDS||lives<=0||busy)return;busy=true;clearInterval(tid);$("msg").textContent="The word was "+cur.w+".";idx++;if(lv===3){lives--;if(lives<=0){setTimeout(end,1200);return}}setTimeout(next,1200)};
+home();
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(function(){});
+</script></body></html>
